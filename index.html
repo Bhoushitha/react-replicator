@@ -1,0 +1,1577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Question Replicator</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+<script>
+// Override saveAs to use File System Access API when available (Chrome/Edge)
+// Files saved via showSaveFilePicker do NOT get Windows Zone.Identifier (MOTW)
+// so Windows Security will never block them on extraction.
+async function saveAsClean(blob, filename) {
+  if(window.showSaveFilePicker) {
+    try {
+      const ext = filename.split('.').pop();
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: 'Zip Archive', accept: { 'application/zip': ['.zip'] } }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    } catch(e) {
+      if(e.name === 'AbortError') return; // user cancelled
+      // fall through to saveAs
+    }
+  }
+  // Fallback for Firefox/Safari
+  saveAs(blob, filename);
+}
+</script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Orbitron:wght@700;900&family=Archivo:wght@300;400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0a0e27;--card:#131829;--cyan:#00d9ff;--purple:#b721ff;--pink:#ff2e97;--text:#e8eaed;--muted:#9aa0a6;--border:#2a2f45;--green:#00ff88;--orange:#ffaa00;--vsbg:#1e1e1e;--vssidebar:#252526;--vstab:#2d2d2d}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Archivo',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;background-image:radial-gradient(circle at 20% 50%,rgba(0,217,255,.1) 0%,transparent 50%),radial-gradient(circle at 80% 80%,rgba(183,33,255,.1) 0%,transparent 50%),radial-gradient(circle at 40% 20%,rgba(255,46,151,.08) 0%,transparent 50%);background-attachment:fixed}
+.wrap{max-width:1300px;margin:0 auto;padding:40px 20px}
+h1{font-family:'Orbitron',sans-serif;font-size:3rem;font-weight:900;text-align:center;background:linear-gradient(135deg,var(--cyan),var(--purple),var(--pink));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:glow 3s ease-in-out infinite;letter-spacing:-2px;margin-bottom:8px}
+.subtitle{text-align:center;color:var(--muted);margin-bottom:50px;font-size:1rem}
+@keyframes glow{0%,100%{filter:drop-shadow(0 0 20px rgba(0,217,255,.5))}50%{filter:drop-shadow(0 0 40px rgba(183,33,255,.7))}}
+.card{background:var(--card);border:2px solid var(--border);border-radius:16px;padding:36px;box-shadow:0 20px 60px rgba(0,0,0,.4);position:relative;overflow:hidden;margin-bottom:30px}
+.card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--cyan),var(--purple),var(--pink))}
+.stitle{font-family:'JetBrains Mono',monospace;font-size:1rem;color:var(--cyan);margin-bottom:18px;display:flex;align-items:center;gap:8px}
+.stitle::before{content:'▶';color:var(--purple);font-size:.75rem}
+label{display:block;font-family:'JetBrains Mono',monospace;font-size:.78rem;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:7px}
+input,select,textarea{width:100%;padding:13px 16px;background:var(--bg);border:2px solid var(--border);border-radius:8px;color:var(--text);font-family:'Archivo',sans-serif;font-size:.92rem;transition:border .2s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--cyan);box-shadow:0 0 14px rgba(0,217,255,.14)}
+select{cursor:pointer}select option{background:var(--bg)}
+textarea{min-height:130px;resize:vertical;font-family:'JetBrains Mono',monospace;font-size:.82rem}
+.ig{margin-bottom:20px}
+.hint{margin-top:6px;font-size:.8rem;color:var(--muted)}.hint a{color:var(--purple);text-decoration:underline}
+.ptabs{display:flex;gap:10px;margin-bottom:22px;flex-wrap:wrap}
+.ptab{flex:1;min-width:160px;padding:14px 10px;border:2px solid var(--border);border-radius:8px;background:var(--bg);color:var(--muted);cursor:pointer;text-align:center;font-family:'JetBrains Mono',monospace;font-size:.82rem;transition:all .2s;user-select:none}
+.ptab:hover{border-color:var(--cyan)}
+.ptab.active{border-color:var(--cyan);color:var(--cyan);background:rgba(0,217,255,.07)}
+.badge{display:inline-block;font-size:.68rem;padding:2px 7px;border-radius:20px;margin-left:6px;background:rgba(0,255,136,.15);color:var(--green);border:1px solid var(--green)}
+.badgep{background:rgba(183,33,255,.15);color:var(--purple);border-color:var(--purple)}
+.badgeo{background:rgba(255,170,0,.15);color:var(--orange);border-color:var(--orange)}
+.btn{padding:13px 26px;border:none;border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:.85rem;font-weight:600;cursor:pointer;transition:all .2s;text-transform:uppercase;letter-spacing:.5px}
+.btn-primary{background:linear-gradient(135deg,var(--cyan),var(--purple));color:#fff;width:100%;margin-top:10px}
+.btn-primary:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,217,255,.3)}
+.btn-primary:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.btn-sm{padding:9px 16px;font-size:.76rem}
+.btn-outline{background:transparent;border:2px solid var(--cyan);color:var(--cyan)}
+.btn-outline:hover:not(:disabled){background:var(--cyan);color:var(--bg)}
+.btn-outline:disabled{opacity:.4;cursor:not-allowed}
+.btn-purple{background:var(--purple);border:none;color:#fff}
+.btn-purple:hover{background:var(--pink)}
+.btn-green{background:rgba(0,255,136,.12);border:2px solid var(--green);color:var(--green)}
+.btn-green:hover{background:var(--green);color:var(--bg)}
+.row{display:flex;gap:10px;align-items:stretch}
+.row>.grow{flex:1}
+.ugrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.dz{border:2px dashed var(--border);border-radius:8px;padding:22px;text-align:center;background:var(--bg);cursor:pointer;transition:all .2s;min-height:110px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.dz:hover,.dz.over{border-color:var(--cyan);background:rgba(0,217,255,.04)}
+.dz.done{border-color:var(--green);background:rgba(0,255,136,.04)}
+input[type=file]{display:none}
+.fok{color:var(--green);font-family:'JetBrains Mono',monospace;font-size:.78rem;margin-top:4px}
+.prog-wrap{margin-top:20px;padding:16px;background:var(--bg);border-radius:8px;border:2px solid var(--border)}
+.prog-bar{height:5px;background:var(--border);border-radius:5px;overflow:hidden;margin-bottom:10px}
+.prog-fill{height:100%;background:linear-gradient(90deg,var(--cyan),var(--purple));transition:width .4s}
+.slabel{font-family:'JetBrains Mono',monospace;font-size:.8rem;color:var(--muted);margin-bottom:8px}
+.dots{display:flex;gap:5px;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--border)}
+.dot.d{background:var(--green)}.dot.a{background:var(--cyan);animation:pulse 1s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+.status{padding:13px 17px;border-radius:8px;margin-top:14px;font-family:'JetBrains Mono',monospace;font-size:.82rem;animation:fi .3s ease}
+@keyframes fi{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.s-ok{background:rgba(0,255,136,.1);border:2px solid var(--green);color:var(--green)}
+.s-err{background:rgba(255,46,151,.1);border:2px solid var(--pink);color:var(--pink)}
+.s-info{background:rgba(0,217,255,.1);border:2px solid var(--cyan);color:var(--cyan)}
+.api-row{display:flex;gap:20px;flex-wrap:wrap;padding:12px 16px;background:var(--bg);border-radius:8px;border:2px solid var(--border);margin-bottom:20px;align-items:center}
+.ac{font-family:'JetBrains Mono',monospace;font-size:.78rem;color:var(--muted)}
+.ac b{color:var(--cyan)}.ac.warn b{color:var(--orange)}.ac.bad b{color:var(--pink)}
+.rcard{background:var(--bg);border:2px solid var(--border);border-radius:10px;padding:22px;margin-bottom:16px;animation:si .35s ease}
+@keyframes si{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.rhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px}
+.rid{font-family:'JetBrains Mono',monospace;color:var(--cyan);font-size:1rem}
+.ebadge{padding:5px 13px;border-radius:20px;font-family:'JetBrains Mono',monospace;font-size:.75rem}
+.ep{background:rgba(0,255,136,.12);color:var(--green);border:1px solid var(--green)}
+.ef{background:rgba(255,46,151,.12);color:var(--pink);border:1px solid var(--pink)}
+pre{background:#0d1117;border-radius:6px;padding:13px;font-family:'JetBrains Mono',monospace;font-size:.78rem;color:#c9d1d9;overflow-x:auto;max-height:260px;overflow-y:auto;white-space:pre-wrap;border:1px solid #2a2f45;margin-top:6px}
+details{margin-top:10px}summary{cursor:pointer;color:var(--cyan);font-family:'JetBrains Mono',monospace;font-size:.8rem;padding:6px 0;user-select:none}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin-top:12px}
+.sc{background:var(--card);border-radius:8px;padding:14px;text-align:center}
+.sc .n{font-size:1.8rem;font-weight:700;font-family:'JetBrains Mono',monospace}
+.sc .l{font-size:.74rem;color:var(--muted);margin-top:4px}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.2);border-radius:50%;border-top-color:var(--cyan);animation:spin 1s linear infinite;vertical-align:middle;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.chatgpt-note{font-size:.78rem;color:var(--muted);font-family:'JetBrains Mono',monospace;padding:8px 12px;background:rgba(255,170,0,.07);border:1px solid rgba(255,170,0,.25);border-radius:6px;margin-top:8px}
+.info-box{padding:12px 16px;background:rgba(0,217,255,.05);border:1px solid rgba(0,217,255,.2);border-radius:8px;margin-bottom:18px;font-size:.8rem;font-family:'JetBrains Mono',monospace;color:var(--muted);line-height:1.8}
+.mock-label{min-width:90px;padding-top:10px;font-family:'JetBrains Mono',monospace;font-size:.75rem;display:flex;align-items:center;gap:5px;flex-shrink:0;transition:color .2s}
+
+/* ── VS Code ── */
+.vscode-wrap{border-radius:12px;overflow:hidden;border:2px solid #333;margin-top:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);background:var(--vsbg)}
+.vs-titlebar{background:#323233;padding:0 14px;height:38px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #111;gap:10px}
+.vs-dots{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.vs-dot{width:12px;height:12px;border-radius:50%}
+.vs-title-name{font-size:12px;color:#999;font-family:'JetBrains Mono',monospace;flex:1;text-align:center}
+.vs-body{display:flex;height:580px}
+.vs-sidebar{width:220px;background:var(--vssidebar);border-right:1px solid #111;display:flex;flex-direction:column;overflow:hidden;flex-shrink:0}
+.vs-explorer-hdr{padding:8px 10px;font-size:10px;color:#bbb;font-weight:700;letter-spacing:.1em;text-transform:uppercase;font-family:'JetBrains Mono',monospace;border-bottom:1px solid #333}
+.vs-file-list{flex:1;overflow-y:auto;padding:4px 0}
+.vs-folder-row{padding:4px 10px;font-size:10px;color:#888;font-weight:700;text-transform:uppercase;letter-spacing:.08em;display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none;font-family:'JetBrains Mono',monospace}
+.vs-folder-row:hover{color:#aaa}
+.vs-file-row{padding:3px 10px 3px 22px;font-size:12px;cursor:pointer;color:#bbb;display:flex;align-items:center;gap:6px;user-select:none;font-family:'JetBrains Mono',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vs-file-row:hover{background:rgba(255,255,255,.05);color:#ddd}
+.vs-file-row.active{background:#094771;color:#fff}
+.vs-editor-area{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.vs-toolbar{padding:7px 12px;background:#2d2d2d;border-bottom:1px solid #111;display:flex;gap:8px;align-items:center;flex-shrink:0;flex-wrap:wrap}
+.tb-btn{padding:5px 12px;font-size:11px;border-radius:5px;cursor:pointer;font-family:'JetBrains Mono',monospace;font-weight:700;transition:all .2s;border:none;display:flex;align-items:center;gap:5px}
+.tb-save{background:rgba(0,255,136,.15);border:1.5px solid var(--green);color:var(--green)}
+.tb-save:hover{background:var(--green);color:#000}
+.tb-saveall{background:rgba(0,217,255,.12);border:1.5px solid var(--cyan);color:var(--cyan)}
+.tb-saveall:hover{background:var(--cyan);color:#000}
+.tb-rezip{background:rgba(183,33,255,.15);border:1.5px solid var(--purple);color:var(--purple)}
+.tb-rezip:hover{background:var(--purple);color:#fff}
+.tb-del{background:rgba(255,46,151,.1);border:1.5px solid var(--pink);color:var(--pink)}
+.tb-del:hover{background:var(--pink);color:#fff}
+.tb-flash{animation:tbflash .5s ease}
+@keyframes tbflash{0%{transform:scale(1)}40%{transform:scale(1.1)}100%{transform:scale(1)}}
+.unsaved-indicator{font-size:10px;color:var(--orange);font-family:'JetBrains Mono',monospace;margin-left:4px}
+.saved-indicator{font-size:10px;color:var(--green);font-family:'JetBrains Mono',monospace;margin-left:4px}
+.vs-open-btn{margin-top:12px;padding:8px 16px;font-size:12px;background:rgba(0,217,255,.12);border:1.5px solid var(--cyan);color:var(--cyan);border-radius:7px;cursor:pointer;font-family:'JetBrains Mono',monospace;transition:all .2s}
+.vs-open-btn:hover{background:rgba(0,217,255,.25)}
+
+/* sidebar modified indicator */
+.vs-file-row.is-modified{color:#e2c08d}
+.vs-file-row.is-modified::after{content:'●';font-size:8px;margin-left:auto;color:var(--orange)}
+
+/* tabs */
+.vs-tabs{background:var(--vstab);display:flex;overflow-x:auto;border-bottom:1px solid #111;flex-shrink:0}
+.vs-tab{padding:8px 12px;font-size:12px;cursor:pointer;color:#888;border-right:1px solid #111;display:flex;align-items:center;gap:6px;white-space:nowrap;font-family:'JetBrains Mono',monospace;border-top:2px solid transparent;flex-shrink:0}
+.vs-tab.active{background:var(--vsbg);color:#fff;border-top-color:#00d9ff}
+.vs-tab .mod-dot{width:7px;height:7px;border-radius:50%;background:var(--orange);display:none;margin-left:2px}
+.vs-tab.is-modified .mod-dot{display:inline-block}
+.vs-tab-x{font-size:10px;opacity:.4;padding:1px 4px;border-radius:3px}
+.vs-tab-x:hover{opacity:1;background:rgba(255,255,255,.15)}
+.vs-breadcrumb{padding:3px 14px;font-size:11px;color:#777;background:#252526;border-bottom:1px solid #333;font-family:'JetBrains Mono',monospace;flex-shrink:0;display:flex;align-items:center;gap:6px}
+.vs-code-area{flex:1;display:flex;overflow:hidden}
+.vs-line-nums{width:50px;background:var(--vsbg);padding:8px 0;text-align:right;border-right:1px solid #333;flex-shrink:0;overflow:hidden}
+.vs-line-num{height:20px;line-height:20px;padding-right:10px;font-size:12px;color:#555;font-family:'JetBrains Mono',monospace;user-select:none}
+.vs-textarea{flex:1;background:var(--vsbg);color:#d4d4d4;border:none;outline:none;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:20px;padding:8px 12px;resize:none;tab-size:2;overflow-y:auto}
+.vs-statusbar{background:#0070f3;padding:3px 12px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#fff;flex-shrink:0;font-family:'JetBrains Mono',monospace}
+
+@media(max-width:650px){h1{font-size:2rem}.card{padding:18px}.vs-body{height:400px}.vs-sidebar{width:150px}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useRef, useCallback } = React;
+
+const GROQ_MODELS=[
+  {name:'llama-3.3-70b-versatile',displayName:'Llama 3.3 70B Versatile ⭐ Recommended'},
+  {name:'llama-3.1-8b-instant',displayName:'Llama 3.1 8B Instant ⚡ Fastest'},
+  {name:'mixtral-8x7b-32768',displayName:'Mixtral 8x7B – 32k context'},
+  {name:'gemma2-9b-it',displayName:'Gemma2 9B'},
+];
+const CHATGPT_MODELS=[
+  {name:'gpt-4o',displayName:'GPT-4o ⭐ Recommended'},
+  {name:'gpt-4o-mini',displayName:'GPT-4o Mini ⚡ Fast & Cheap'},
+  {name:'gpt-4-turbo',displayName:'GPT-4 Turbo'},
+  {name:'gpt-4',displayName:'GPT-4'},
+  {name:'gpt-3.5-turbo',displayName:'GPT-3.5 Turbo'},
+];
+
+function stripMd(str) {
+  if (!str) return '';
+  let s = str.trim();
+  s = s.replace(/^```[\w]*\r?\n?/, '');
+  s = s.replace(/\r?\n?```\s*$/, '');
+  s = s.replace(/^```[\w]*\r?\n?/, '');
+  s = s.replace(/\r?\n?```\s*$/, '');
+  return s.trim();
+}
+
+function stripFilesMap(filesMap) {
+  const out = {};
+  Object.entries(filesMap).forEach(([k, v]) => {
+    out[k] = typeof v === 'string' ? stripMd(v) : v;
+  });
+  return out;
+}
+
+function fIcon(n){
+  if(n.endsWith('.json'))return'📋';
+  if(/\.(jsx|tsx)$/.test(n))return'⚛️';
+  if(n.endsWith('.py'))return'🐍';
+  if(n.endsWith('.css'))return'🎨';
+  if(n.endsWith('.html'))return'🌐';
+  if(n.endsWith('.md'))return'📝';
+  if(/test|spec/i.test(n))return'🧪';
+  if(/solution/i.test(n))return'✅';
+  if(n.endsWith('.txt'))return'📋';
+  return'📄';
+}
+
+function FolderGroup({folder,paths,selected,modified,onOpen,onDelete}){
+  const [open,setOpen]=useState(true);
+  return(
+    <div>
+      <div className="vs-folder-row" onClick={()=>setOpen(o=>!o)}>
+        <span style={{fontSize:9}}>{open?'▾':'▸'}</span>
+        <span>{folder==='(root)'?'📁 ROOT':`📁 ${folder.toUpperCase()}`}</span>
+      </div>
+      {open&&paths.map(path=>(
+        <div key={path}
+          className={`vs-file-row${selected===path?' active':''}${modified[path]?' is-modified':''}`}
+          title={path} onClick={()=>onOpen(path)}
+          style={{display:'flex',alignItems:'center'}}>
+          <span>{fIcon(path)}</span>
+          <span style={{overflow:'hidden',textOverflow:'ellipsis',flex:1}}>{path.split('/').pop()}</span>
+          <span
+            title={`Delete ${path.split('/').pop()}`}
+            onClick={e=>{e.stopPropagation();onDelete(path);}}
+            style={{opacity:0,fontSize:10,padding:'1px 4px',borderRadius:3,marginLeft:2,flexShrink:0,cursor:'pointer',color:'var(--pink)'}}
+            onMouseEnter={e=>e.target.style.opacity=1}
+            onMouseLeave={e=>e.target.style.opacity=0}
+          >✕</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   VS CODE EDITOR — FIXED: anyUnsaved now declared
+═══════════════════════════════════════════════════ */
+function VSCodeEditor({files:initFiles,title,replicaId,onRezip}){
+  const [files,setFiles]       = useState({...initFiles});
+  const [origFiles]            = useState({...initFiles});
+  const [selected,setSelected] = useState(Object.keys(initFiles)[0]||'');
+  const [tabs,setTabs]         = useState(Object.keys(initFiles).slice(0,1));
+  const [modified,setModified] = useState({});
+  const [flash,setFlash]       = useState('');
+
+  const code  = files[selected]||'';
+  const lines = code.split('\n');
+  const ext   = (selected.split('.').pop()||'').toLowerCase();
+  const LANG  = {js:'JavaScript',jsx:'React JSX',ts:'TypeScript',tsx:'React TSX',
+                 py:'Python',json:'JSON',css:'CSS',html:'HTML',md:'Markdown',txt:'Text'};
+
+  // ── FIX: declare anyUnsaved (was missing — caused ReferenceError → blank page) ──
+  const unsavedCount = Object.values(modified).filter(Boolean).length;
+  const anyUnsaved   = unsavedCount > 0;
+
+  const groups={};
+  Object.keys(files).forEach(p=>{
+    const parts=p.split('/');
+    const folder=parts.length>1?parts[0]:'(root)';
+    if(!groups[folder])groups[folder]=[];
+    groups[folder].push(p);
+  });
+
+  const openFile=path=>{
+    setSelected(path);
+    setTabs(prev=>prev.includes(path)?prev:[...prev,path]);
+  };
+  const closeTab=(path,e)=>{
+    e.stopPropagation();
+    const next=tabs.filter(t=>t!==path);
+    setTabs(next);
+    if(selected===path)setSelected(next[next.length-1]||'');
+  };
+  const onChange=val=>{
+    setFiles(p=>({...p,[selected]:val}));
+    setModified(p=>({...p,[selected]:val!==origFiles[selected]}));
+  };
+
+  const doFlash=key=>{setFlash(key);setTimeout(()=>setFlash(''),1400);};
+
+  const saveFile=()=>{
+    setModified(p=>({...p,[selected]:false}));
+    doFlash(selected);
+  };
+  const saveAll=()=>{
+    setModified({});
+    doFlash('__all__');
+  };
+  const doRezip=async()=>{
+    // Capture current files snapshot before clearing state
+    const snapshot = {...files};
+    setModified({});
+    doFlash('__all__');
+    if(onRezip) await onRezip(snapshot);
+  };
+
+  const deleteFile=(path)=>{
+    const target=path||selected;
+    if(!target)return;
+    if(!window.confirm(`Delete "${target.split('/').pop()}"?`))return;
+    const next={...files};
+    delete next[target];
+    setFiles(next);
+    const nextMod={...modified};
+    delete nextMod[target];
+    setModified(nextMod);
+    const nextTabs=tabs.filter(t=>t!==target);
+    setTabs(nextTabs);
+    if(selected===target)setSelected(nextTabs[nextTabs.length-1]||Object.keys(next)[0]||'');
+  };
+
+  const isSavedFlash=flash===selected||flash==='__all__';
+
+  return(
+    <div className="vscode-wrap">
+      <div className="vs-titlebar">
+        <div className="vs-dots">
+          <div className="vs-dot" style={{background:'#ff5f57'}}/>
+          <div className="vs-dot" style={{background:'#febc2e'}}/>
+          <div className="vs-dot" style={{background:'#28c840'}}/>
+        </div>
+        <span className="vs-title-name">{title} — VS Code</span>
+        <span style={{fontSize:11,color:'#555',fontFamily:'JetBrains Mono,monospace',flexShrink:0}}>
+          {Object.keys(files).length} files
+        </span>
+      </div>
+
+      <div className="vs-body">
+        {/* Sidebar */}
+        <div className="vs-sidebar">
+          <div className="vs-explorer-hdr">Explorer</div>
+          <div className="vs-file-list">
+            {Object.entries(groups).map(([folder,paths])=>(
+              <FolderGroup key={folder} folder={folder} paths={paths}
+                selected={selected} modified={modified} onOpen={openFile} onDelete={deleteFile}/>
+            ))}
+          </div>
+        </div>
+
+        {/* Editor */}
+        <div className="vs-editor-area">
+
+          {/* Toolbar */}
+          <div className="vs-toolbar">
+            <button
+              className={`tb-btn tb-save${isSavedFlash && !anyUnsaved ? ' tb-flash' : ''}`}
+              onClick={saveFile}
+              title="Save current file (Ctrl+S)">
+              💾 Save
+            </button>
+            <button
+              className={`tb-btn tb-saveall${flash==='__all__' && !anyUnsaved ? ' tb-flash' : ''}`}
+              onClick={saveAll}>
+              💾 Save All
+            </button>
+            <button className="tb-btn tb-rezip" onClick={doRezip} title="Save all + download as zip">
+              📦 Re-zip &amp; Download
+            </button>
+            <button className="tb-btn tb-del" onClick={()=>deleteFile()} disabled={!selected} title="Delete current file">
+              🗑 Delete File
+            </button>
+            {anyUnsaved && (
+              <span className="unsaved-indicator">● {unsavedCount} unsaved</span>
+            )}
+            {!anyUnsaved && (flash===selected || flash==='__all__') && (
+              <span className="saved-indicator">✅ Saved!</span>
+            )}
+          </div>
+
+          {/* Tabs */}
+          <div className="vs-tabs">
+            {tabs.map(tab=>(
+              <div key={tab}
+                className={`vs-tab${selected===tab?' active':''}${modified[tab]?' is-modified':''}`}
+                onClick={()=>openFile(tab)}>
+                <span>{fIcon(tab)}</span>
+                <span>{tab.split('/').pop()}</span>
+                <span className="mod-dot"/>
+                <span className="vs-tab-x" onClick={e=>closeTab(tab,e)}>✕</span>
+              </div>
+            ))}
+          </div>
+
+          {selected&&<>
+            <div className="vs-breadcrumb">
+              {selected.split('/').map((seg,i,arr)=>(
+                <span key={i}>
+                  {i>0&&<span style={{margin:'0 4px',color:'#444'}}>›</span>}
+                  <span style={{color:i===arr.length-1?'#ddd':'#555'}}>{seg}</span>
+                </span>
+              ))}
+              {modified[selected]&&<span style={{color:'var(--orange)',fontSize:10,marginLeft:8}}>● unsaved</span>}
+            </div>
+            <div className="vs-code-area">
+              <div className="vs-line-nums">
+                {lines.map((_,i)=>(
+                  <div key={i} className="vs-line-num">{i+1}</div>
+                ))}
+              </div>
+              <textarea className="vs-textarea" value={code} spellCheck={false}
+                onChange={e=>onChange(e.target.value)}
+                onKeyDown={e=>{
+                  if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();saveFile();}
+                  if(e.key==='Tab'){
+                    e.preventDefault();
+                    const el=e.target,s=el.selectionStart,en=el.selectionEnd;
+                    const nv=code.slice(0,s)+'  '+code.slice(en);
+                    onChange(nv);
+                    requestAnimationFrame(()=>{el.selectionStart=el.selectionEnd=s+2;});
+                  }
+                }}
+              />
+            </div>
+          </>}
+        </div>
+      </div>
+
+      <div className="vs-statusbar">
+        <div style={{display:'flex',gap:16}}>
+          <span>⎇ main</span>
+          {anyUnsaved
+            ?<span style={{color:'#ffcc00'}}>● {unsavedCount} unsaved</span>
+            :<span>✓ All saved</span>}
+        </div>
+        <div style={{display:'flex',gap:16}}>
+          <span>{LANG[ext]||ext.toUpperCase()||'Text'}</span>
+          <span>UTF-8</span>
+          <span>Ln {lines.length}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════
+   MAIN APP
+═══════════════════════════════════════════════════ */
+function App(){
+  const [provider,setProvider]   = useState('groq');
+  const [apiKey,setApiKey]       = useState('');
+  const [model,setModel]         = useState(GROQ_MODELS[0].name);
+  const [avail,setAvail]         = useState(GROQ_MODELS);
+  const [fetching,setFetching]   = useState(false);
+  const [numReplicas,setNum]     = useState(3);
+  const [autoExec,setAutoExec]   = useState(true);
+  const [question,setQuestion]   = useState('');
+  const [mockInputs,setMockInputs] = useState(Array(3).fill(''));
+  const [preZip,setPreZip]       = useState(null);
+  const [solZip,setSolZip]       = useState(null);
+  const [tcZip,setTcZip]         = useState(null);
+  const [running,setRunning]     = useState(false);
+  const [stepLabel,setStepLabel] = useState('');
+  const [stepIdx,setStepIdx]     = useState(0);
+  const [totalSteps,setTotal]    = useState(0);
+  const [results,setResults]     = useState([]);
+  const [execs,setExecs]         = useState({});
+  const [status,setStatus]       = useState(null);
+  const [callsUsed,setCallsUsed] = useState(0);
+  const [showVS,setShowVS]       = useState({});
+  const r1=useRef(),r2=useRef(),r3=useRef();
+
+  const switchProvider=p=>{
+    setProvider(p);setApiKey('');setStatus(null);
+    if(p==='groq'){setAvail(GROQ_MODELS);setModel(GROQ_MODELS[0].name);}
+    else if(p==='chatgpt'){setAvail(CHATGPT_MODELS);setModel(CHATGPT_MODELS[0].name);}
+    else{setAvail([]);setModel('');}
+  };
+
+  const changeNumReplicas=n=>{
+    const v=Math.max(1,n||1);
+    setNum(v);
+    setMockInputs(prev=>{
+      const arr=Array(v).fill('');
+      for(let i=0;i<Math.min(prev.length,v);i++) arr[i]=prev[i];
+      return arr;
+    });
+  };
+
+  const loadGeminiModels=async()=>{
+    if(!apiKey.trim()){setStatus({t:'err',m:'Enter API key first'});return;}
+    setFetching(true);
+    try{
+      const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
+      if(!r.ok){const e=await r.json();throw new Error(e.error?.message||`HTTP ${r.status}`);}
+      const d=await r.json();
+      const u=(d.models||[]).filter(m=>m.supportedGenerationMethods?.includes('generateContent'))
+        .map(m=>({name:m.name.replace('models/',''),displayName:m.displayName||m.name}));
+      if(!u.length)throw new Error('No usable models');
+      setAvail(u);
+      const pick=u.find(m=>m.name.includes('flash'))||u[0];
+      setModel(pick.name);
+      setStatus({t:'ok',m:`✅ ${u.length} models — selected: ${pick.displayName}`});
+    }catch(e){setStatus({t:'err',m:`Failed: ${e.message}`});}
+    finally{setFetching(false);}
+  };
+
+  const readZip=async file=>{
+    const z=await JSZip.loadAsync(file);
+    const out={};
+    for(const[n,e]of Object.entries(z.files)){
+      if(e.dir)continue;
+      if(/(?:^|\/)node_modules\//.test(n))continue;
+      if(/(?:^|\/)\.git\//.test(n))continue;
+      if(/(?:^|\/)dist\//.test(n))continue;
+      if(/(?:^|\/)build\//.test(n))continue;
+      if(/\.(ps1|cmd|sh|exe|dll|bin|map|snap|log|ico|png|jpg|jpeg|gif|svg|woff|woff2|ttf|eot|zip|tar|gz)$/i.test(n))continue;
+      if(/(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|\.yarn\/)/.test(n))continue;
+      try{ out[n]=await e.async('string'); }catch(_){}
+    }
+    return{name:file.name,files:out};
+  };
+
+  const tag=(s,t)=>{
+    const m=s.match(new RegExp(`<${t}>([\\s\\S]*?)<\\/${t}>`));
+    const raw=m?m[1].trim():s.trim();
+    return stripMd(raw);
+  };
+
+  const TRUNC={groq:8000,gemini:10000,chatgpt:3000};
+  const trunc=(s,max)=>{const lim=max??TRUNC[provider]??4000;return s.length>lim?s.slice(0,lim)+'\n...(truncated)':s;};
+
+  const safeMaxTok=mdl=>{
+    if(!mdl)return 4096;
+    if(/gpt-3\.5|gpt-4o-mini|gpt-4/.test(mdl))return 4096;
+    if(/llama-3\.1-8b/.test(mdl))return 4096;
+    return 8192;
+  };
+
+  const callAI=useCallback(async prompt=>{
+    setCallsUsed(c=>c+1);
+    const maxTok=safeMaxTok(model);
+    if(provider==='groq'){
+      const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+        method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${apiKey}`},
+        body:JSON.stringify({model,temperature:0.7,max_tokens:maxTok,messages:[{role:'user',content:prompt}]})
+      });
+      if(!r.ok){const e=await r.json();throw new Error(e.error?.message||`Groq ${r.status}`);}
+      return(await r.json()).choices[0].message.content;
+    }
+    if(provider==='chatgpt'){
+      const cap=400000,safe=prompt.length>cap?prompt.slice(0,cap)+'\n...(truncated)':prompt;
+      const r=await fetch('https://api.openai.com/v1/chat/completions',{
+        method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${apiKey}`},
+        body:JSON.stringify({model,temperature:0.7,max_tokens:maxTok,messages:[{role:'user',content:safe}]})
+      });
+      if(!r.ok){const e=await r.json();throw new Error(e.error?.message||`OpenAI ${r.status}`);}
+      return(await r.json()).choices[0].message.content;
+    }
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+      {method:'POST',headers:{'Content-Type':'application/json'},
+       body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{temperature:0.7,maxOutputTokens:maxTok},
+         safetySettings:[{category:'HARM_CATEGORY_HARASSMENT',threshold:'BLOCK_NONE'},{category:'HARM_CATEGORY_HATE_SPEECH',threshold:'BLOCK_NONE'},{category:'HARM_CATEGORY_SEXUALLY_EXPLICIT',threshold:'BLOCK_NONE'},{category:'HARM_CATEGORY_DANGEROUS_CONTENT',threshold:'BLOCK_NONE'}]})});
+    if(!r.ok){const e=await r.json();throw new Error(e.error?.message||`Gemini ${r.status}`);}
+    const d=await r.json();
+    if(!d.candidates?.[0]?.content)throw new Error('Empty Gemini response');
+    return d.candidates[0].content.parts[0].text;
+  },[provider,apiKey,model]);
+
+  const runCode=(sol,tc)=>{
+    const logs=[],errs=[];
+    const L=console.log,E=console.error;
+    console.log=(...a)=>{logs.push(a.join(' '));L(...a)};
+    console.error=(...a)=>{errs.push(a.join(' '));E(...a)};
+    try{eval(sol);eval(tc);}catch(e){errs.push(e.message);}
+    finally{console.log=L;console.error=E;}
+    const out=logs.join('\n');
+    const m=out.match(/Tests Passed:\s*(\d+)\/(\d+)/);
+    return{success:errs.length===0,output:out,errors:errs,passed:m?+m[1]:null,total:m?+m[2]:null};
+  };
+
+  const FROZEN_PATS=[
+    /package\.json$/i,/package-lock\.json$/i,/yarn\.lock$/i,/pnpm-lock\.yaml$/i,
+    /\.nvmrc$/i,/\.node-version$/i,/\.gitignore$/i,/\.gitattributes$/i,
+    /\.prettierrc(\..*)?$/i,/\.prettier\.config\.(js|cjs|mjs)$/i,
+    /\.eslintrc(\..*)?$/i,/\.eslintignore$/i,/eslint\.config\.(js|cjs|mjs|ts)$/i,
+    /vite\.config\.(js|cjs|mjs|ts)$/i,/webpack\.config\.(js|cjs|mjs|ts)$/i,
+    /babel\.config\.(js|cjs|mjs|json)$/i,/jest\.config\.(js|cjs|mjs|ts|json)$/i,
+    /vitest\.config\.(js|cjs|mjs|ts)$/i,/tsconfig.*\.json$/i,/jsconfig.*\.json$/i,
+    /rollup\.config\.(js|cjs|mjs|ts)$/i,/next\.config\.(js|cjs|mjs|ts)$/i,
+    /nuxt\.config\.(js|cjs|mjs|ts)$/i,/tailwind\.config\.(js|cjs|mjs|ts)$/i,
+    /postcss\.config\.(js|cjs|mjs|ts)$/i,/\.env(\..+)?$/i,
+    /dockerfile(\..*)?$/i,/docker-compose.*\.ya?ml$/i,
+    /requirements\.txt$/i,/setup\.(py|cfg)$/i,/pyproject\.toml$/i,
+    /cargo\.toml$/i,/go\.(mod|sum)$/i,/pom\.xml$/i,/build\.gradle(\.kts)?$/i,
+    /LICENSE(\..*)?$/i,/CHANGELOG(\..*)?$/i,
+  ];
+  const isFrozen=n=>FROZEN_PATS.some(p=>p.test(n.split('/').pop()));
+
+  const isSrcCode=n=>{
+    const ext=/\.(jsx|tsx|js|ts|css|scss|sass|less|html|vue|svelte)$/i.test(n);
+    const inSrc=/(?:^|\/)src\//.test(n);
+    const isTest=/\.(test|spec)\.(jsx|tsx|js|ts)$/i.test(n)||/(?:^|\/)(__tests__|tests?|specs?)\//.test(n);
+    return ext&&(inSrc||isTest);
+  };
+
+  const isShowable=n=>isFrozen(n)||isSrcCode(n);
+
+  const findAppFile=zipObj=>{
+    if(!zipObj?.files)return null;
+    const all=Object.keys(zipObj.files);
+    for(const c of['src/App.jsx','src/App.js','App.jsx','App.js'])if(all.includes(c))return c;
+    return all.find(n=>/[Aa]pp\.(jsx|js|tsx|ts)$/.test(n))||null;
+  };
+
+  const findCssFile=zipObj=>{
+    if(!zipObj?.files)return null;
+    const all=Object.keys(zipObj.files);
+    for(const c of['src/App.css','src/index.css','App.css','index.css'])if(all.includes(c))return c;
+    return all.find(n=>n.endsWith('.css'))||null;
+  };
+
+  const findTestFile=zipObj=>{
+    if(!zipObj?.files)return null;
+    const all=Object.keys(zipObj.files);
+    return all.find(n=>/\.(test|spec)\.(js|jsx|ts|tsx)$/.test(n))||
+           all.find(n=>/test|spec/i.test(n)&&/\.(js|jsx|ts|tsx)$/.test(n))||null;
+  };
+
+  const findComponentFiles=(zipObj,appPath,cssPath)=>{
+    if(!zipObj?.files)return[];
+    const skip=new Set([appPath,cssPath].filter(Boolean));
+    return Object.keys(zipObj.files).filter(n=>{
+      if(skip.has(n))return false;
+      if(!isSrcCode(n))return false;
+      if(/\.(test|spec)\.(jsx|tsx|js|ts)$/i.test(n))return false;
+      if(/(?:^|\/)(__tests__|tests?|specs?)\//.test(n))return false;
+      if(/(?:^|\/)index\.(jsx?|tsx?)$/.test(n))return false;
+      if(/(?:^|\/)main\.(jsx?|tsx?)$/.test(n))return false;
+      if(/setupTests/i.test(n))return false;
+      return true;
+    });
+  };
+
+  const detectApiUsage=content=>{
+    if(!content) return {hasApi:false,endpoints:[],method:'none'};
+    const endpoints=[];
+    const fetchRe=/fetch\(\s*[`'"](https?:\/\/[^`'"]+)[`'"]/g;
+    const axiosRe=/axios\.[a-z]+\(\s*[`'"](https?:\/\/[^`'"]+)[`'"]/g;
+    const varRe=/(?:const|let|var)\s+\w+\s*=\s*[`'"](https?:\/\/[^`'"]+)[`'"]/g;
+    let m;
+    while((m=fetchRe.exec(content))!==null) endpoints.push(m[1]);
+    while((m=axiosRe.exec(content))!==null) endpoints.push(m[1]);
+    while((m=varRe.exec(content))!==null)   endpoints.push(m[1]);
+    const hasFetch = /\bfetch\s*\(/.test(content);
+    const hasAxios = /\baxios\b/.test(content);
+    const hasAsync = /async|await|\.then\(/.test(content);
+    const hasApi = endpoints.length>0 || ((hasFetch||hasAxios) && hasAsync);
+    const method = hasAxios?'axios':hasFetch?'fetch':'none';
+    return{hasApi,endpoints:[...new Set(endpoints)],method};
+  };
+
+  const appHasListContent=content=>{
+    if(!content)return false;
+    return /\[\s*['"`{]/.test(content)||/<li[\s>]/.test(content)||
+           /\.map\(.*=>\s*</.test(content)||/const\s+\w+\s*=\s*\[/.test(content)||
+           /items|options|data|list|tasks|todos/i.test(content);
+  };
+
+  const mergeZip=(zipObj,codeMap)=>{
+    if(!zipObj?.files)return codeMap;
+    const merged={};
+    Object.entries(zipObj.files).forEach(([n,orig])=>{
+      if(n in codeMap){ merged[n]=stripMd(codeMap[n]); }
+      else { merged[n]=orig; }
+    });
+    return merged;
+  };
+
+  /* Skip dotfiles entirely — students don't need .gitignore/.nvmrc etc to run the project */
+  const writeFilesToFolder = (jsFolder, filesMap) => {
+    Object.entries(filesMap).forEach(([p, content]) => {
+      if(p.split('/').pop().startsWith('.')) return; // skip .gitignore, .env, .nvmrc etc
+      jsFolder.file(p, content);
+    });
+  };
+
+    const buildVSFiles=rep=>{
+    const f={};
+    const makeReadme=(originalReadme='')=>{
+      const divider='---\n\n';
+      const questionBlock=`# Variant Question\n\n${rep.questionText}\n\n${divider}`;
+      if(originalReadme.includes('# Variant Question')){
+        return originalReadme.replace(/# Variant Question[\s\S]*?---\n\n/,questionBlock);
+      }
+      return questionBlock+(originalReadme||'');
+    };
+    const findReadme=zipObj=>{
+      if(!zipObj?.files)return null;
+      return Object.keys(zipObj.files).find(n=>/README(\.md)?$/i.test(n))||null;
+    };
+
+    if(preZip?.files){
+      const readmePath=findReadme(preZip)||'README.md';
+      const codeMap={
+        ...(rep.prefilledAppPath?{[rep.prefilledAppPath]:rep.prefilledCode}:{}),
+        [readmePath]:makeReadme(preZip.files[readmePath]||''),
+      };
+      const merged=mergeZip(preZip,codeMap);
+      Object.entries(merged)
+        .filter(([n])=>isShowable(n)||/README/i.test(n))
+        .forEach(([n,c])=>{ f[`prefilled/${n}`]=c; });
+    }else{
+      f['prefilled/src/App.jsx']=stripMd(rep.prefilledCode);
+      f['prefilled/README.md']=makeReadme();
+    }
+
+    const solBase=preZip?.files||solZip?.files||{};
+    if(Object.keys(solBase).length){
+      const readmePath=findReadme({files:solBase})||'README.md';
+      const codeMap={};
+      if(rep.solutionAppPath) codeMap[rep.solutionAppPath]=rep.solutionCode;
+      if(rep.prefilledAppPath&&rep.prefilledAppPath!==rep.solutionAppPath)
+        codeMap[rep.prefilledAppPath]=rep.solutionCode;
+      if(rep.solutionCssPath&&rep.solutionCss) codeMap[rep.solutionCssPath]=rep.solutionCss;
+      Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ codeMap[p]=c; });
+      codeMap[readmePath]=makeReadme(solBase[readmePath]||'');
+      const merged=mergeZip({files:solBase},codeMap);
+      Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{
+        f[`solution/${p}`]=stripMd(c);
+      });
+      Object.entries(merged)
+        .filter(([n])=>isShowable(n)||/README/i.test(n))
+        .forEach(([n,c])=>{ f[`solution/${n}`]=c; });
+    }else{
+      f['solution/src/App.jsx']=stripMd(rep.solutionCode);
+      if(rep.solutionCss)f['solution/src/App.css']=stripMd(rep.solutionCss);
+      Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ f[`solution/${p}`]=stripMd(c); });
+      f['solution/README.md']=makeReadme();
+    }
+
+    if(tcZip?.files){
+      const readmePath=findReadme(tcZip)||'README.md';
+      const codeMap={
+        ...(rep.testFilePath?{[rep.testFilePath]:rep.testcasesCode}:{}),
+        [readmePath]:makeReadme(tcZip.files[readmePath]||''),
+      };
+      const merged=mergeZip(tcZip,codeMap);
+      Object.entries(merged)
+        .filter(([n])=>isShowable(n)||/README/i.test(n))
+        .forEach(([n,c])=>{ f[`testcases/${n}`]=c; });
+    }else{
+      f['testcases/App.test.jsx']=stripMd(rep.testcasesCode);
+      f['testcases/README.md']=makeReadme();
+    }
+    return f;
+  };
+
+  const handleRezip=async(replicaId,editedFiles)=>{
+    const z=new JSZip();
+    // Strip markdown from code files before zipping
+    const cleaned={};
+    Object.entries(editedFiles).forEach(([path,content])=>{
+      const shouldStrip=/\.(jsx|tsx|js|ts|css|py)$/.test(path);
+      cleaned[path]=shouldStrip?stripMd(content):content;
+    });
+    writeFilesToFolder(z, cleaned);
+    saveAsClean(await z.generateAsync({type:'blob'}),`replica_${replicaId}_edited.zip`);
+  };
+
+  const generate=async()=>{
+    if(!apiKey.trim())          {setStatus({t:'err',m:'Enter API key'});return;}
+    if(!model)                  {setStatus({t:'err',m:'Select a model'});return;}
+    if(!question.trim())        {setStatus({t:'err',m:'Enter the original question'});return;}
+    if(!preZip||!solZip||!tcZip){setStatus({t:'err',m:'Upload all 3 zip files'});return;}
+
+    setRunning(true);setResults([]);setExecs({});setCallsUsed(0);setStatus(null);setShowVS({});
+
+    const replicaHasApi = mockInputs.map(v=>v.trim().length>0);
+
+    const preAppPath  = findAppFile(preZip);
+    const solAppPath  = findAppFile(solZip);
+    const solCssPath  = findCssFile(solZip);
+    const tcTestPath  = findTestFile(tcZip);
+
+    const solComponentFiles = findComponentFiles(solZip, solAppPath, solCssPath);
+    const numComponents = solComponentFiles.length;
+
+    const stepsPerReplica = replicaHasApi.map(has => 3 + (numComponents>0?1:0) + (has ? 2 : 1));
+    const TOTAL = 1 + stepsPerReplica.reduce((a,b)=>a+b, 0);
+    setTotal(TOTAL);setStepIdx(0);setStepLabel('Analysing code style…');
+
+    const preAppContent  = preAppPath?preZip.files[preAppPath]:'';
+    const solAppContent  = solAppPath?solZip.files[solAppPath]:'';
+    const solCssContent  = solCssPath?solZip.files[solCssPath]:'';
+    const tcTestContent  = tcTestPath?tcZip.files[tcTestPath]:'';
+    const preHasList     = appHasListContent(preAppContent);
+
+    const codeOnly=zipObj=>{
+      if(!zipObj?.files)return'';
+      return Object.keys(zipObj.files)
+        .filter(n=>isSrcCode(n))
+        .map(n=>`// ${n}\n${zipObj.files[n]}`)
+        .join('\n\n');
+    };
+
+    let styleMeta='';
+    try{
+      const sm=await callAI(
+`Analyse these project files. Return a strict style guide (max 200 words).
+
+PREFILLED FILES:
+${trunc(codeOnly(preZip),3000)}
+
+SOLUTION FILES:
+${trunc(codeOnly(solZip),3000)}
+
+TEST FILES:
+${trunc(codeOnly(tcZip),2000)}
+
+Return ONLY these exact lines:
+LANGUAGE: <JavaScript/TypeScript/Python>
+COMPONENT_NAME: <exact React component name if applicable>
+FUNCTION_SIGNATURE: <exact function signature from solution>
+RETURN_TYPE: <what the solution returns>
+COMMENT_STYLE: <JSDoc / inline // / # docstring>
+TEST_FRAMEWORK: <Jest / Vitest / console.log>
+ASSERTION_EXAMPLE: <one verbatim assertion line from tests>
+INDENTATION: <2 spaces / 4 spaces / tab>
+CSS_CLASS_PATTERN: <examples of CSS class names used>`);
+      styleMeta=sm.trim();
+      setStepIdx(1);
+    }catch(e){
+      setRunning(false);
+      setStatus({t:'err',m:`Style analysis failed: ${e.message}`});
+      return;
+    }
+
+    const newResults=[];
+    try{
+      let globalStep = 2;
+      for(let i=0;i<numReplicas;i++){
+        const hasApi = replicaHasApi[i];
+        const userMockData = mockInputs[i]?.trim() || '';
+        let step = globalStep;
+
+        setStepIdx(step++);
+        setStepLabel(`Replica ${i+1}/${numReplicas} · Step 1 — variant question…`);
+
+        const q1=await callAI(
+`Write ONE variant of this coding question.
+
+ORIGINAL:
+${question}
+
+STRICT RULES:
+1. Same CS topic, algorithm, difficulty.
+2. Change ONLY scenario/story/entities/numbers — NOT the algorithm.
+3. Same input/output types and constraint ranges (can tweak values slightly).
+4. Same format: problem statement, Input, Output, Constraints, 2 Examples.
+5. Do NOT require a different algorithm.
+
+<question>[write the complete variant question here]</question>`);
+        const newQ=tag(q1,'question');
+
+        setStepIdx(step++);
+        setStepLabel(`Replica ${i+1}/${numReplicas} · Step 2 — prefilled App.jsx…`);
+
+        const prefilledPrompt = preHasList
+? `You are a code generator. Output ONLY raw JSX/JS code — no markdown, no code fences, no explanation.
+
+TASK: Adapt this prefilled/starter React component for a new variant question.
+The original file has list/data content. You must replace those data items with equivalent ones for the variant.
+
+VARIANT QUESTION:
+${newQ}
+
+ORIGINAL FILE (${preAppPath||'src/App.jsx'}) — use this as your template:
+${preAppContent}
+
+RULES:
+1. Output the COMPLETE file — every single line, from import to export default.
+2. Keep the EXACT same JSX structure, component name, imports, props, and render logic.
+3. ONLY change: the hardcoded data arrays/strings/list items to match the variant topic.
+4. Keep all TODO comments and placeholder comments exactly as-is.
+5. Do NOT add solution logic or implement the answer.
+6. Do NOT wrap output in markdown code fences — output RAW code only.
+7. First line MUST be an import statement or a comment, NOT a code fence.
+
+OUTPUT the complete adapted file now (raw code, no fences):`
+: `You are a code generator. Output ONLY raw JSX/JS code — no markdown, no code fences, no explanation.
+
+TASK: Adapt this prefilled/starter React component for a new variant question.
+The original is a pure scaffold — keep render identical, only update title/heading text.
+
+VARIANT QUESTION:
+${newQ}
+
+ORIGINAL FILE (${preAppPath||'src/App.jsx'}) — use this as your template:
+${preAppContent}
+
+RULES:
+1. Output the COMPLETE file — every single line, from import to export default.
+2. Keep the EXACT same JSX render structure, component signature, and imports.
+3. Only allowed change: update any title/heading/description strings to reference the variant topic.
+4. Keep all TODO/placeholder comments exactly.
+5. Do NOT add list items, data arrays, or solution logic.
+6. Do NOT wrap output in markdown code fences — output RAW code only.
+7. First line MUST be an import statement or a comment, NOT a code fence.
+
+OUTPUT the complete adapted file now (raw code, no fences):`;
+
+        const preRaw = await callAI(prefilledPrompt);
+        const newPre = stripMd(preRaw);
+
+        setStepIdx(step++);
+        setStepLabel(`Replica ${i+1}/${numReplicas} · Step 3 — solution + CSS…`);
+
+        const solPrompt =
+`You are a code generator. Output ONLY two tagged sections — no explanation, no extra text outside the tags.
+IMPORTANT: Inside the tags, output RAW code only — NO markdown code fences like \`\`\`jsx or \`\`\`.
+
+TASK: Write a complete working solution for this variant question, modelled exactly on the original solution structure.
+
+VARIANT QUESTION:
+${newQ}
+
+ORIGINAL SOLUTION FILE (${solAppPath||'src/App.jsx'}) — match this structure exactly:
+${solAppContent}
+
+ORIGINAL CSS FILE (${solCssPath||'src/App.css'}):
+${solCssContent}
+
+STYLE GUIDE:
+${styleMeta}
+
+CRITICAL RULES:
+1. The solution must FULLY implement the variant question — not just return a heading.
+2. Keep the EXACT SAME component import paths and import names as the original.
+3. Keep the EXACT SAME component name used in JSX.
+4. If using React Router: keep the EXACT SAME route paths.
+5. NavLink/Link text labels can be updated to match the variant theme, but href/to values must stay the same.
+6. All variant logic goes INSIDE the imported component(s) or as helpers.
+7. Match the original's: export style, import list structure, CSS class names.
+8. The solution file must be 100% complete — no TODOs, no stubs, no placeholders.
+9. CSS must be complete — all classes the solution component uses must be defined.
+10. Do NOT put markdown fences inside the XML tags — raw code only.
+
+<solution>
+[raw ${solAppPath||'src/App.jsx'} code here — first line must be an import, NOT a code fence]
+</solution>
+
+<solution_css>
+[raw ${solCssPath||'src/App.css'} code here — first line must be a CSS selector or comment, NOT a code fence]
+</solution_css>`;
+
+        const solRaw = await callAI(solPrompt);
+        const newSol = tag(solRaw,'solution');
+        const newCss = tag(solRaw,'solution_css');
+
+        const generatedComponents = {};
+        if(solComponentFiles.length > 0){
+          setStepIdx(step++);
+          setStepLabel(`Replica ${i+1}/${numReplicas} · Step 3b — generating ${solComponentFiles.length} component/page file(s)…`);
+
+          const allCompsSource = solComponentFiles.map(p=>`\n=== FILE: ${p} ===\n${solZip.files[p]||''}\n`).join('\n');
+          const fileTagOpen  = p => `===BEGIN_FILE: ${p}===`;
+          const fileTagClose = p => `===END_FILE: ${p}===`;
+
+          const compBatchPrompt = [
+'You are a code generator. Generate variant versions of ALL component/page files listed below.',
+'Output ONLY the file sections — no explanation, no markdown fences inside sections.',
+'',
+'TASK: These files must be FULLY CONSISTENT with each other and with the new App.jsx:',
+'- Route paths must match between App.jsx and all page/component files',
+'- NavLink/Link href values must match routes defined in App.jsx',
+'- Component names and exports must match what App.jsx imports',
+'- Keep the EXACT SAME filenames and export names as the originals',
+'',
+'VARIANT QUESTION:',
+newQ,
+'',
+'NEW SOLUTION App.jsx (all files must be consistent with this):',
+newSol,
+'',
+'ORIGINAL COMPONENT/PAGE FILES — adapt each one for the variant:',
+allCompsSource,
+'',
+'STYLE GUIDE:',
+styleMeta,
+'',
+'RULES FOR EVERY FILE:',
+'1. Output the COMPLETE file — every line from imports to export default.',
+'2. Keep the EXACT SAME filename, component name, and export as the original.',
+'3. Adapt the content/logic/labels to match the variant question context.',
+'4. Route paths in Route, Link, NavLink must be consistent with App.jsx.',
+'5. No TODOs, no stubs — full working implementation.',
+'6. RAW code only inside the markers — no markdown fences.',
+'',
+'Use EXACTLY this format for each file (copy the markers exactly):',
+...solComponentFiles.map(p=>[
+  fileTagOpen(p),
+  '[raw code for '+p+' here — first line must be an import]',
+  fileTagClose(p),
+].join('\n')),
+].join('\n');
+
+          const batchRaw = await callAI(compBatchPrompt);
+
+          solComponentFiles.forEach(p=>{
+            const open  = fileTagOpen(p).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+            const close = fileTagClose(p).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+            const m = batchRaw.match(new RegExp(open+'([\\s\\S]*?)'+close));
+            if(m) generatedComponents[p] = stripMd(m[1].trim());
+          });
+
+          const missing = solComponentFiles.filter(p=>!generatedComponents[p]);
+          for(const compPath of missing){
+            const compContent = solZip.files[compPath]||'';
+            const isCompCss = /\.css$/i.test(compPath);
+            const fallbackPrompt = isCompCss
+?`You are a code generator. Output ONLY raw CSS — no markdown, no code fences.
+Write a variant CSS file for: ${compPath}
+
+VARIANT QUESTION: ${newQ}
+NEW App.jsx: ${newSol.slice(0,1000)}
+ORIGINAL CSS: ${compContent}
+
+Output raw CSS only:`
+:`You are a code generator. Output ONLY raw JSX/JS — no markdown, no code fences.
+Write a variant of: ${compPath}
+Keep the EXACT same component name and export as the original.
+
+VARIANT QUESTION: ${newQ}
+NEW App.jsx: ${newSol.slice(0,1500)}
+ORIGINAL FILE: ${compContent}
+
+Output raw code only:`;
+            const fallbackRaw = await callAI(fallbackPrompt);
+            generatedComponents[compPath] = stripMd(fallbackRaw);
+          }
+        }
+
+        let mockData = '';
+        let mockSetup = '';
+        if(hasApi){
+          setStepIdx(step++);
+          setStepLabel(`Replica ${i+1}/${numReplicas} · Step 4 — mock setup code…`);
+
+          const mockPrompt =
+`You are a code generator for test mocks. Output ONLY a mock setup block inside the tags — no explanation, no markdown fences inside the tags.
+
+TASK: Generate mock setup code so tests use the provided mock data instead of real API calls.
+
+VARIANT QUESTION:
+${newQ}
+
+SOLUTION CODE:
+${newSol.slice(0,2000)}
+
+USER-PROVIDED MOCK DATA (use exactly this data):
+${userMockData}
+
+ORIGINAL TEST FILE (for mock pattern/framework reference):
+${tcTestContent.slice(0,800)}
+
+TEST FRAMEWORK: ${styleMeta.match(/TEST_FRAMEWORK:\s*(.+)/)?.[1]?.trim()||'Jest'}
+
+<mock_setup>
+// Output raw JS code only — NO markdown fences inside this tag
+// Declare MOCK_DATA as a const using the user-provided data
+// Write complete mock setup: vi.fn()/jest.fn()/global.fetch mock
+// Reset mocks in beforeEach/afterEach
+// Make fetch/axios return MOCK_DATA
+</mock_setup>`;
+
+          const mockRaw = await callAI(mockPrompt);
+          mockData  = userMockData;
+          mockSetup = tag(mockRaw,'mock_setup');
+        }
+
+        setStepIdx(step++);
+        setStepLabel(`Replica ${i+1}/${numReplicas} · Step ${hasApi?5:4} — test cases…`);
+
+        const tcPrompt = hasApi
+?`You are a code generator. Output ONLY raw test file code — NO markdown, NO code fences, NO explanation.
+
+TASK: Write test cases for this variant question. The solution uses API calls, so ALL tests must use mock data.
+
+VARIANT QUESTION:
+${newQ}
+
+SOLUTION CODE:
+${newSol.slice(0,2000)}
+
+MOCK DATA (use this exact data in your tests):
+${mockData}
+
+MOCK SETUP (include this in the test file):
+${mockSetup}
+
+ORIGINAL TEST FILE (match this style):
+${tcTestContent}
+
+STYLE GUIDE:
+${styleMeta}
+
+RULES:
+1. Output the COMPLETE test file — all imports, mock setup, describe blocks, test cases.
+2. Put the MOCK_DATA and mock setup at the TOP of the file (after imports).
+3. Write minimum 6 test cases using ONLY the mock data — NO real API calls.
+4. Test cases must cover: normal data rendering, empty state, loading state, error state, edge cases.
+5. Use the EXACT same test framework and assertion style as the original test file.
+6. Do NOT wrap in markdown fences — output RAW code only.
+7. First line MUST be an import statement, NOT a code fence.
+
+OUTPUT the complete raw test file now:`
+:`You are a code generator. Output ONLY raw test file code — NO markdown, NO code fences, NO explanation.
+
+TASK: Write test cases for this variant question, modelled exactly on the original test file.
+
+VARIANT QUESTION:
+${newQ}
+
+ORIGINAL TEST FILE (${tcTestPath||'App.test.jsx'}) — match this style exactly:
+${tcTestContent}
+
+STYLE GUIDE:
+${styleMeta}
+
+RULES:
+1. Output the COMPLETE test file — all imports, describe blocks, and test cases.
+2. Write minimum 6 test cases: at least 3 normal cases, 2 edge cases, 1 error/boundary.
+3. Use the EXACT same test framework, assertion style, and describe/it/test structure as the original.
+4. Test the actual function/component from the variant question — use correct input/output values.
+5. Do NOT wrap in markdown fences — output RAW code only.
+6. First line MUST be an import statement, NOT a code fence.
+
+OUTPUT the complete raw test file now:`;
+
+        const tcRaw  = await callAI(tcPrompt);
+        const newTC  = stripMd(tcRaw);
+
+        const preCssPath = findCssFile(preZip);
+        const rep={
+          id:i+1,
+          questionText:newQ,
+          prefilledCode:newPre,
+          prefilledAppPath:preAppPath,
+          preHasList,
+          solutionCode:newSol,
+          solutionAppPath:preAppPath||solAppPath,
+          solutionCss:newCss,
+          solutionCssPath:preCssPath||solCssPath,
+          generatedComponents,
+          testcasesCode:newTC,
+          testFilePath:tcTestPath,
+          mockData,
+          mockSetup,
+          hasApiMock: hasApi,
+        };
+        newResults.push(rep);
+        setResults([...newResults]);
+
+        if(autoExec){
+          setStepLabel(`Replica ${i+1}/${numReplicas} · Running sandbox…`);
+          setExecs(p=>({...p,[i+1]:runCode(newSol,newTC)}));
+        }
+
+        globalStep = step;
+      }
+      setStepIdx(TOTAL);
+      const apiCount = replicaHasApi.filter(Boolean).length;
+      setStatus({t:'ok',m:`✅ Done! ${numReplicas} replica(s) generated.${apiCount?` ${apiCount} used mock API data.`:''}`});
+    }catch(e){
+      setStatus({t:'err',m:`Error: ${e.message}`});
+    }finally{
+      setRunning(false);setStepLabel('');
+    }
+  };
+
+  const dlOne=async rep=>{
+    const z=new JSZip();
+    const makeReadme=(orig='')=>{
+      const q=`# Variant Question\n\n${rep.questionText}\n\n---\n\n`;
+      return orig.includes('# Variant Question')
+        ?orig.replace(/# Variant Question[\s\S]*?---\n\n/,q)
+        :q+(orig||'');
+    };
+    const findReadme=zipObj=>zipObj?.files
+      ?Object.keys(zipObj.files).find(n=>/README(\.md)?$/i.test(n))||'README.md'
+      :'README.md';
+
+    const preReadme=findReadme(preZip);
+    const preMap={
+      ...(rep.prefilledAppPath?{[rep.prefilledAppPath]:stripMd(rep.prefilledCode)}:{}),
+      [preReadme]:makeReadme(preZip?.files?.[preReadme]||''),
+    };
+    if(preZip?.files){
+      const f=z.folder('prefilled');
+      writeFilesToFolder(f, mergeZip(preZip,preMap));
+    }else{
+      z.folder('prefilled').folder('src').file('App.jsx',stripMd(rep.prefilledCode));
+      z.folder('prefilled').file('README.md',makeReadme());
+    }
+
+    const solBase=preZip?.files||solZip?.files||{};
+    const solReadme=findReadme({files:solBase});
+    const solMap={};
+    if(rep.solutionAppPath) solMap[rep.solutionAppPath]=stripMd(rep.solutionCode);
+    if(rep.prefilledAppPath&&rep.prefilledAppPath!==rep.solutionAppPath)
+      solMap[rep.prefilledAppPath]=stripMd(rep.solutionCode);
+    if(rep.solutionCssPath&&rep.solutionCss) solMap[rep.solutionCssPath]=stripMd(rep.solutionCss);
+    Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ solMap[p]=stripMd(c); });
+    solMap[solReadme]=makeReadme((solBase)[solReadme]||'');
+    if(Object.keys(solBase).length){
+      const f=z.folder('solution');
+      const merged=mergeZip({files:solBase},solMap);
+      Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ merged[p]=stripMd(c); });
+      writeFilesToFolder(f, merged);
+    }else{
+      z.folder('solution').folder('src').file('App.jsx',stripMd(rep.solutionCode));
+      if(rep.solutionCss)z.folder('solution').folder('src').file('App.css',stripMd(rep.solutionCss));
+      Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ z.folder('solution').file(p,stripMd(c)); });
+      z.folder('solution').file('README.md',makeReadme());
+    }
+
+    const tcReadme=findReadme(tcZip);
+    const tcMap={
+      ...(rep.testFilePath?{[rep.testFilePath]:stripMd(rep.testcasesCode)}:{}),
+      [tcReadme]:makeReadme(tcZip?.files?.[tcReadme]||''),
+    };
+    if(tcZip?.files){
+      const f=z.folder('testcases');
+      writeFilesToFolder(f, mergeZip(tcZip,tcMap));
+    }else{
+      z.folder('testcases').file('App.test.jsx',stripMd(rep.testcasesCode));
+      z.folder('testcases').file('README.md',makeReadme());
+    }
+
+    saveAsClean(await z.generateAsync({type:'blob'}),`replica_${rep.id}.zip`);
+  };
+
+  const dlAll=async()=>{
+    const z=new JSZip();
+    for(const rep of results){
+      const root=z.folder(`replica_${rep.id}`);
+      const makeR=(orig='')=>{const q=`# Variant Question\n\n${rep.questionText}\n\n---\n\n`;return orig.includes('# Variant Question')?orig.replace(/# Variant Question[\s\S]*?---\n\n/,q):q+(orig||'');};
+      const findR=zipObj=>zipObj?.files?Object.keys(zipObj.files).find(n=>/README(\.md)?$/i.test(n))||'README.md':'README.md';
+
+      const pr=findR(preZip);
+      const preMap={...(rep.prefilledAppPath?{[rep.prefilledAppPath]:stripMd(rep.prefilledCode)}:{}),[pr]:makeR(preZip?.files?.[pr]||'')};
+      if(preZip?.files){const f=root.folder('prefilled');writeFilesToFolder(f, mergeZip(preZip,preMap));}
+      else{root.folder('prefilled').folder('src').file('App.jsx',stripMd(rep.prefilledCode));root.folder('prefilled').file('README.md',makeR());}
+
+      const solBase=preZip?.files||solZip?.files||{};
+      const sr=findR({files:solBase});
+      const solMap={};
+      if(rep.solutionAppPath)solMap[rep.solutionAppPath]=stripMd(rep.solutionCode);
+      if(rep.prefilledAppPath&&rep.prefilledAppPath!==rep.solutionAppPath)solMap[rep.prefilledAppPath]=stripMd(rep.solutionCode);
+      if(rep.solutionCssPath&&rep.solutionCss)solMap[rep.solutionCssPath]=stripMd(rep.solutionCss);
+      Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ solMap[p]=stripMd(c); });
+      solMap[sr]=makeR(solBase[sr]||'');
+      if(Object.keys(solBase).length){
+        const f=root.folder('solution');
+        const merged=mergeZip({files:solBase},solMap);
+        Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{ merged[p]=stripMd(c); });
+        writeFilesToFolder(f, merged);
+      }else{
+        root.folder('solution').folder('src').file('App.jsx',stripMd(rep.solutionCode));
+        if(rep.solutionCss)root.folder('solution').folder('src').file('App.css',stripMd(rep.solutionCss));
+        Object.entries(rep.generatedComponents||{}).forEach(([p,c])=>{root.folder('solution').file(p,stripMd(c));});
+        root.folder('solution').file('README.md',makeR());
+      }
+
+      const tr=findR(tcZip);
+      const tcMap={...(rep.testFilePath?{[rep.testFilePath]:stripMd(rep.testcasesCode)}:{}),[tr]:makeR(tcZip?.files?.[tr]||'')};
+      if(tcZip?.files){const f=root.folder('testcases');writeFilesToFolder(f, mergeZip(tcZip,tcMap));}
+      else{root.folder('testcases').file('App.test.jsx',stripMd(rep.testcasesCode));root.folder('testcases').file('README.md',makeR());}
+    }
+    saveAsClean(await z.generateAsync({type:'blob'}),'all_replicas.zip');
+  };
+
+  const UpZone=({lbl,zip,set,ref_,role})=>{
+    const appF=zip?findAppFile(zip):null;
+    const cssF=zip?findCssFile(zip):null;
+    const testF=zip?findTestFile(zip):null;
+    const hasList=appF&&zip?appHasListContent(zip.files[appF]):false;
+    return(
+      <div className="ig">
+        <label>{lbl}</label>
+        <div className={`dz${zip?' done':''}`}
+          onClick={()=>ref_.current.click()}
+          onDragOver={e=>{e.preventDefault();e.currentTarget.classList.add('over');}}
+          onDragLeave={e=>e.currentTarget.classList.remove('over')}
+          onDrop={async e=>{e.preventDefault();e.currentTarget.classList.remove('over');const f=e.dataTransfer.files[0];if(f)set(await readZip(f));}}>
+          <div style={{fontSize:'1.8rem'}}>📦</div>
+          <div style={{color:'var(--muted)',fontSize:'.82rem'}}>{zip?'Loaded':'Click or drop .zip'}</div>
+          {zip&&<div className="fok">✓ {zip.name} ({Object.keys(zip.files).length} files)</div>}
+        </div>
+        {zip&&(
+          <div style={{marginTop:6,fontSize:'.74rem',fontFamily:'JetBrains Mono,monospace',display:'flex',flexDirection:'column',gap:3}}>
+            {appF&&<div style={{color:'var(--cyan)'}}>⚛️ App: <b>{appF}</b>{hasList&&<span style={{color:'var(--orange)',marginLeft:6}}>· has list/data content</span>}</div>}
+            {cssF&&<div style={{color:'var(--purple)'}}>🎨 CSS: <b>{cssF}</b></div>}
+            {testF&&<div style={{color:'var(--green)'}}>🧪 Test: <b>{testF}</b></div>}
+          </div>
+        )}
+        <input ref={ref_} type="file" accept=".zip" onChange={async e=>{const f=e.target.files[0];if(f)set(await readZip(f));}}/>
+      </div>
+    );
+  };
+
+  const callLimitMap={groq:14400,gemini:1500,chatgpt:null};
+  const callLimit=callLimitMap[provider];
+  const left=callLimit!=null?callLimit-callsUsed:null;
+  const needCalls = 1 + mockInputs.reduce((sum,v)=> sum + (v.trim() ? 5 : 4), 0);
+  const statCls=left==null?'ac':left<100?'ac bad':left<400?'ac warn':'ac';
+  const pct=totalSteps>0?Math.round((stepIdx/totalSteps)*100):0;
+  const Dots=()=>{const arr=[];for(let i=0;i<totalSteps;i++){arr.push(<div key={i} className={i<stepIdx?'dot d':i===stepIdx?'dot a':'dot'}/>);}return<div className="dots">{arr}</div>;};
+  const passedExecs=Object.values(execs).filter(e=>e.success).length;
+  const failedExecs=Object.values(execs).filter(e=>!e.success).length;
+
+  const providerLabel={groq:'Groq',gemini:'Google Gemini',chatgpt:'OpenAI ChatGPT'};
+  const providerPH={groq:'gsk_... from console.groq.com',gemini:'AIza... from aistudio.google.com',chatgpt:'sk-... from platform.openai.com'};
+  const providerHint={
+    groq:<>Free at <a href="https://console.groq.com" target="_blank">console.groq.com</a> — 14,400 calls/day, no credit card</>,
+    gemini:<>Free at <a href="https://aistudio.google.com/app/apikey" target="_blank">aistudio.google.com</a> — 1,500/day</>,
+    chatgpt:<>Key at <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a> — pay-as-you-go</>
+  };
+
+  return(
+    <div className="wrap">
+      <h1>QUESTION REPLICATOR</h1>
+      <p className="subtitle">Smart App.jsx · Full Solution + CSS · Edit &amp; Re-zip · Groq · Gemini · ChatGPT</p>
+
+      <div className="card">
+        <div className="stitle">1 · Choose AI Provider</div>
+        <div className="ptabs">
+          <div className={`ptab${provider==='groq'?' active':''}`} onClick={()=>switchProvider('groq')}>⚡ Groq <span className="badge">14,400/day · FREE</span></div>
+          <div className={`ptab${provider==='gemini'?' active':''}`} onClick={()=>switchProvider('gemini')}>🔷 Gemini <span className="badge badgep">1,500/day · FREE</span></div>
+          <div className={`ptab${provider==='chatgpt'?' active':''}`} onClick={()=>switchProvider('chatgpt')}>🤖 ChatGPT <span className="badge badgeo">Paid</span></div>
+        </div>
+        <div className="ig">
+          <label>API Key for {providerLabel[provider]}</label>
+          <input type="text" value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder={providerPH[provider]}/>
+          <div className="hint">{providerHint[provider]}</div>
+          {provider==='chatgpt'&&<div className="chatgpt-note">⚠️ ChatGPT uses pay-as-you-go billing. GPT-4o Mini is cheapest.</div>}
+        </div>
+        <div className="ig">
+          <label>Model</label>
+          <div className="row">
+            <div className="grow">
+              <select value={model} onChange={e=>setModel(e.target.value)}>
+                {avail.length===0&&<option value="">— click Load Models —</option>}
+                {avail.map(m=><option key={m.name} value={m.name}>{m.displayName}</option>)}
+              </select>
+            </div>
+            {provider==='gemini'&&<button className="btn btn-outline btn-sm" onClick={loadGeminiModels} disabled={fetching||!apiKey.trim()}>{fetching?'…':'🔍 Load'}</button>}
+            {provider==='groq'&&<button className="btn btn-sm" style={{background:'rgba(0,255,136,.12)',border:'2px solid var(--green)',color:'var(--green)',cursor:'default'}}>✅ Ready</button>}
+            {provider==='chatgpt'&&<button className="btn btn-sm" style={{background:'rgba(255,170,0,.12)',border:'2px solid var(--orange)',color:'var(--orange)',cursor:'default'}}>✅ Ready</button>}
+          </div>
+        </div>
+        <div className="api-row">
+          <div className="ac">Session calls: <b>{callsUsed}</b></div>
+          {left!=null?<div className={statCls}>Remaining: <b>~{left.toLocaleString()}</b></div>:<div className="ac">Limit: <b style={{color:'var(--orange)'}}>None (billed)</b></div>}
+          <div className="ac">This batch: <b style={{color:'var(--orange)'}}>{needCalls} calls</b></div>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:14}}>
+          <div className="ig">
+            <label>Number of Replicas</label>
+            <input type="number" min="1" max="50" value={numReplicas} onChange={e=>changeNumReplicas(+e.target.value)}/>
+          </div>
+          <div className="ig" style={{display:'flex',alignItems:'flex-end',paddingBottom:2}}>
+            <label style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',textTransform:'none',letterSpacing:'normal',fontSize:'.88rem'}}>
+              <input type="checkbox" checked={autoExec} onChange={e=>setAutoExec(e.target.checked)} style={{width:'auto',accentColor:'var(--cyan)'}}/>
+              Auto-run sandbox tests
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="stitle">2 · Original Question + Code</div>
+
+        <div className="info-box">
+          <b style={{color:'var(--cyan)'}}>What gets generated:</b><br/>
+          📄 <b style={{color:'var(--text)'}}>Prefilled App.jsx</b> — if it has list/data content, AI updates only those items. Otherwise render stays identical.<br/>
+          ✅ <b style={{color:'var(--text)'}}>Solution App.jsx</b> — full working solution for the variant question.<br/>
+          🎨 <b style={{color:'var(--text)'}}>Solution CSS</b> — complete CSS matching the solution.<br/>
+          🧪 <b style={{color:'var(--text)'}}>Test file</b> — 6+ test cases using your original framework &amp; style.<br/>
+          📦 <b style={{color:'var(--text)'}}>Config files</b> — preserved exactly (package.json, vite.config, etc.).<br/>
+          🖥️ <b style={{color:'var(--text)'}}>VS Code editor</b> — edit any file, Ctrl+S to save, 📦 Re-zip to download.<br/>
+          ✨ <b style={{color:'var(--green)'}}>Markdown-free</b> — all .jsx/.js/.css/.ts files are saved as clean raw code, no ``` fences.
+        </div>
+
+        <div className="ig">
+          <label>Question Text</label>
+          <textarea value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Paste the full original question here…"/>
+        </div>
+
+        <div className="ig">
+          <div style={{display:'flex',alignItems:'center',gap:10,marginBottom:10}}>
+            <label style={{margin:0}}>Mock API Data</label>
+            <span style={{fontSize:'.75rem',color:'var(--muted)',fontFamily:'JetBrains Mono,monospace',fontWeight:'normal',textTransform:'none',letterSpacing:'normal'}}>
+              — If your question uses an API, paste the mock response for each replica. Leave empty if no API.
+            </span>
+          </div>
+          <div style={{display:'flex',flexDirection:'column',gap:10}}>
+            {mockInputs.map((val,i)=>(
+              <div key={i} style={{display:'flex',gap:10,alignItems:'flex-start'}}>
+                <div style={{
+                  minWidth:90,paddingTop:10,fontFamily:'JetBrains Mono,monospace',fontSize:'.75rem',
+                  color: val.trim() ? 'var(--green)' : 'var(--muted)',
+                  display:'flex',alignItems:'center',gap:5,flexShrink:0
+                }}>
+                  {val.trim() ? '🟢' : '⚪'} Replica {i+1}
+                </div>
+                <textarea
+                  value={val}
+                  onChange={e=>{
+                    const arr=[...mockInputs];
+                    arr[i]=e.target.value;
+                    setMockInputs(arr);
+                  }}
+                  placeholder={`Paste mock API JSON/data for Replica ${i+1}… (leave empty = no API)`}
+                  style={{
+                    minHeight:72,resize:'vertical',flex:1,
+                    borderColor: val.trim() ? 'var(--green)' : 'var(--border)',
+                    boxShadow: val.trim() ? '0 0 8px rgba(0,255,136,.15)' : 'none'
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+          {mockInputs.some(v=>v.trim())&&(
+            <div style={{marginTop:8,fontSize:'.78rem',fontFamily:'JetBrains Mono,monospace',color:'var(--green)'}}>
+              ✅ {mockInputs.filter(v=>v.trim()).length}/{numReplicas} replica(s) have mock data — tests will be generated using your mock data.
+            </div>
+          )}
+          {!mockInputs.some(v=>v.trim())&&(
+            <div style={{marginTop:8,fontSize:'.78rem',fontFamily:'JetBrains Mono,monospace',color:'var(--muted)'}}>
+              ⚪ All empty — treating question as non-API. Tests will be generated normally.
+            </div>
+          )}
+        </div>
+
+        <div className="ugrid">
+          <UpZone lbl="Prefilled / Starter Code (.zip)" zip={preZip} set={setPreZip} ref_={r1} role="prefilled"/>
+          <UpZone lbl="Solution Code (.zip)"             zip={solZip} set={setSolZip} ref_={r2} role="solution"/>
+          <UpZone lbl="Test Cases (.zip)"                zip={tcZip}  set={setTcZip}  ref_={r3} role="test"/>
+        </div>
+        <button className="btn btn-primary" onClick={generate} disabled={running}>
+          {running?<><span className="spinner"/>Generating…</>:'🚀 Generate Replicas'}
+        </button>
+        {running&&(
+          <div className="prog-wrap">
+            <div className="prog-bar"><div className="prog-fill" style={{width:`${pct}%`}}/></div>
+            <div className="slabel">{stepLabel}</div>
+            <Dots/>
+          </div>
+        )}
+        {status&&<div className={`status ${status.t==='ok'?'s-ok':status.t==='err'?'s-err':'s-info'}`}>{status.m}</div>}
+      </div>
+
+      {results.length>0&&(
+        <div>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:18,flexWrap:'wrap',gap:10}}>
+            <div style={{fontFamily:'JetBrains Mono,monospace',color:'var(--cyan)',fontSize:'1rem'}}>
+              {results.length} Replica{results.length>1?'s':''} Generated
+            </div>
+            <button className="btn btn-outline btn-sm" onClick={dlAll}>📥 Download All (.zip)</button>
+          </div>
+
+          {Object.keys(execs).length>0&&(
+            <div className="card">
+              <div className="stitle">Execution Summary</div>
+              <div className="sgrid">
+                <div className="sc"><div className="n" style={{color:'var(--green)'}}>{passedExecs}</div><div className="l">Passed</div></div>
+                <div className="sc"><div className="n" style={{color:'var(--pink)'}}>{failedExecs}</div><div className="l">Failed</div></div>
+                <div className="sc"><div className="n" style={{color:'var(--cyan)'}}>{numReplicas*4}</div><div className="l">API Calls</div></div>
+                <div className="sc"><div className="n" style={{color:'var(--purple)'}}>{Object.keys(execs).length?Math.round(passedExecs/Object.keys(execs).length*100):0}%</div><div className="l">Pass Rate</div></div>
+              </div>
+            </div>
+          )}
+
+          {results.map(rep=>{
+            const ex=execs[rep.id];
+            const vsOpen=!!showVS[rep.id];
+            return(
+              <div key={rep.id} className="rcard">
+                <div className="rhead">
+                  <div className="rid">Replica #{rep.id}</div>
+                  <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+                    {ex&&<span className={`ebadge ${ex.success?'ep':'ef'}`}>{ex.success?'✅ Pass':'❌ Fail'}{ex.total!=null?` (${ex.passed}/${ex.total})`:''}</span>}
+                    {!ex&&!autoExec&&<button className="btn btn-green btn-sm" onClick={()=>setExecs(p=>({...p,[rep.id]:runCode(rep.solutionCode,rep.testcasesCode)}))}>▶ Run Tests</button>}
+                    <button className="btn btn-purple btn-sm" onClick={()=>dlOne(rep)}>📥 Download .zip</button>
+                  </div>
+                </div>
+
+                <div style={{display:'flex',gap:12,flexWrap:'wrap',fontSize:'.73rem',fontFamily:'JetBrains Mono,monospace',color:'var(--muted)',marginBottom:12,padding:'7px 10px',background:'rgba(255,255,255,.03)',borderRadius:6,border:'1px solid var(--border)'}}>
+                  <span>⚛️ Prefilled: <b style={{color:'var(--cyan)'}}>{rep.prefilledAppPath||'src/App.jsx'}</b>
+                    {rep.preHasList&&<span style={{color:'var(--orange)',marginLeft:5}}>· list items updated</span>}
+                    {!rep.preHasList&&<span style={{color:'var(--muted)',marginLeft:5}}>· render preserved</span>}
+                  </span>
+                  <span>✅ Solution: <b style={{color:'var(--green)'}}>{rep.solutionAppPath||'src/App.jsx'}</b></span>
+                  {rep.solutionCssPath&&<span>🎨 CSS: <b style={{color:'var(--purple)'}}>{rep.solutionCssPath}</b></span>}
+                  <span>🧪 Tests: <b style={{color:'var(--orange)'}}>{rep.testFilePath||'App.test.jsx'}</b></span>
+                  <span style={{color:'var(--green)'}}>✨ Markdown stripped</span>
+                </div>
+
+                <details open>
+                  <summary>📝 Variant Question</summary>
+                  <pre style={{maxHeight:'180px'}}>{rep.questionText}</pre>
+                </details>
+
+                {ex&&(
+                  <details>
+                    <summary>🖥 Test Output</summary>
+                    <pre style={{borderColor:ex.success?'var(--green)':'var(--pink)'}}>
+                      {ex.output||(ex.errors.length?'':'(no output)')}
+                      {ex.errors.length?'\n── ERRORS ──\n'+ex.errors.join('\n'):''}
+                    </pre>
+                  </details>
+                )}
+
+                <button className="vs-open-btn"
+                  onClick={()=>setShowVS(p=>({...p,[rep.id]:!p[rep.id]}))}>
+                  {vsOpen?'🗕 Close VS Code Editor':'🖥️ Open VS Code Editor · Edit files · Re-zip'}
+                </button>
+
+                {vsOpen&&(
+                  <VSCodeEditor
+                    key={`vs-${rep.id}`}
+                    files={buildVSFiles(rep)}
+                    title={`Replica #${rep.id}`}
+                    replicaId={rep.id}
+                    onRezip={editedFiles=>handleRezip(rep.id,editedFiles)}
+                  />
+                )}
+
+                <details style={{marginTop:14}}>
+                  <summary>📄 Prefilled App.jsx (raw)</summary>
+                  <pre>{rep.prefilledCode}</pre>
+                </details>
+                <details>
+                  <summary>✅ Solution App.jsx (raw)</summary>
+                  <pre>{rep.solutionCode}</pre>
+                </details>
+                {rep.solutionCss&&(
+                  <details>
+                    <summary>🎨 Solution CSS (raw)</summary>
+                    <pre>{rep.solutionCss}</pre>
+                  </details>
+                )}
+                <details>
+                  <summary>🧪 Test Cases (raw)</summary>
+                  <pre>{rep.testcasesCode}</pre>
+                </details>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.render(<App/>,document.getElementById('root'));
+</script>
+</body>
+</html>
